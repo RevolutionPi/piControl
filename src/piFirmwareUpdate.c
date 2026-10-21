@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2026 KUNBUS GmbH
 
 #include <linux/firmware.h>
+#include <linux/math.h>
 #include "fwuFlashFileMain.h"
 #include "piFirmwareUpdate.h"
 #include "piIOComm.h"
@@ -201,10 +202,19 @@ int flash_firmware(unsigned int dev_addr, unsigned int flash_addr,
 	int ret = 0;
 
 	while (upload_len) {
-		if (upload_len > MAX_FWU_DATA_SIZE)
-			chunk_len = MAX_FWU_DATA_SIZE;
-		else
+		/*
+		 * The bootloader answers right after programming, so a
+		 * chunk of a few bytes is answered before a slow master
+		 * has released the bus. Split the last two chunks evenly.
+		 * Even length only, the bootloader needs half word aligned
+		 * flash addresses.
+		 */
+		if (upload_len <= MAX_FWU_DATA_SIZE)
 			chunk_len = upload_len;
+		else if (upload_len < 2 * MAX_FWU_DATA_SIZE)
+			chunk_len = round_up(upload_len / 2, 2);
+		else
+			chunk_len = MAX_FWU_DATA_SIZE;
 
 		ret = flash_chunk(dev_addr, flash_addr + upload_offset,
 				  upload_data + upload_offset, chunk_len,
