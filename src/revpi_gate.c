@@ -72,6 +72,7 @@ struct revpi_gate_connection {
 	unsigned int out_len;
 	u8 in_ctr;
 	u8 out_ctr;
+	bool stopping;
 };
 
 static const char *revpi_gate_state(MODGATE_AL_Status state)
@@ -104,7 +105,10 @@ static void revpi_gate_destroy_work(struct work_struct *work)
 	struct revpi_gate_connection *conn = container_of(dwork,
 		    struct revpi_gate_connection, destroy_work);
 
-	pr_err("%s: timeout\n", conn->dev->name);
+	if (READ_ONCE(conn->stopping))
+		pr_info("%s: disconnected\n", conn->dev->name);
+	else
+		pr_err("%s: timeout\n", conn->dev->name);
 	revpi_core_gate_connected(conn->revpi_dev, false);
 
 	mutex_lock(&revpi_gate_lock);
@@ -660,8 +664,10 @@ void revpi_gate_stop(void)
 		 * items and wait for their completion.
 		 */
 		idx = srcu_read_lock(&revpi_gate_srcu);
-		list_for_each_entry_rcu(conn, &revpi_gate_connections, list_node)
+		list_for_each_entry_rcu(conn, &revpi_gate_connections, list_node) {
+			WRITE_ONCE(conn->stopping, true);
 			mod_delayed_work(revpi_gate_wq, &conn->destroy_work, 0);
+		}
 		srcu_read_unlock(&revpi_gate_srcu, idx);
 
 		/* the work unlinks a connection long before it frees it */
