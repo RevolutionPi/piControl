@@ -240,16 +240,19 @@ int erase_flash(unsigned int dev_addr)
 	int ret;
 
 	do {
+		unsigned long start = jiffies;
+
 		ret = fwuEraseFlash(dev_addr);
 		if (ret) {
+			attempts--;
+			pr_warn("flash erase failed after %u ms: %d (attempts left: %u)\n",
+				jiffies_to_msecs(jiffies - start), ret,
+				attempts);
 			/*
 			 * A failure may result from a protocol communication
 			 * error. Retry to erase flash if attempts are left.
 			 */
 			usleep_range(1000, 2000);
-			attempts--;
-			pr_debug("Error erasing flash: %i (left attempts: %u)\n",
-				ret, attempts);
 		}
 	} while (ret && attempts);
 
