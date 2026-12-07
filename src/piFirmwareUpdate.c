@@ -17,6 +17,51 @@
 // ret < 0: error
 // ret == 0: no update needed
 // ret > 0: updated
+/*
+ * Legacy gateways answer on their side address (left 1, right 2), which is
+ * also the bootloader address of IO modules. Only trust gateways found in
+ * the RS485 scan.
+ */
+static bool gateway_blocks_fwu_addr(unsigned int dev_addr)
+{
+	bool left = (dev_addr == 1);
+	bool scanned = false;
+	SDevice *dev;
+	u16 type;
+	int i;
+
+	for (i = 0; i < RevPiDevice_getDevCnt(); i++) {
+		dev = RevPiDevice_getDev(i);
+		type = dev->sId.i16uModulType & PICONTROL_NOT_CONNECTED_MASK;
+		if (!module_is_gateway(type))
+			continue;
+		if ((dev->i8uAddress < PICONTROL_DEV_FIRST_RIGHT) != left)
+			continue;
+		if (!dev->i8uScan)
+			return true;
+		scanned = true;
+	}
+
+	/* gateway not in the configuration */
+	if (test_bit(left ? PICONTROL_DEV_FLAG_GATE_LEFT :
+		     PICONTROL_DEV_FLAG_GATE_RIGHT, &piDev_g.flags))
+		return !scanned;
+
+	return false;
+}
+
+static bool legacy_gateway_blocks(u8 addr, u16 module_type)
+{
+	unsigned int dev_addr = RevPiDevice_getFwuAddress(addr);
+
+	if (module_is_gateway(module_type) || !gateway_blocks_fwu_addr(dev_addr))
+		return false;
+
+	pr_err("firmware update of module %u not possible while the %s gateway runs legacy firmware, update or remove the gateway first\n",
+	       addr, dev_addr == 1 ? "left" : "right");
+	return true;
+}
+
 int FWU_update(tpiControlInst *priv, SDevice *pDev_p)
 {
 	struct file *input;
@@ -42,6 +87,10 @@ int FWU_update(tpiControlInst *priv, SDevice *pDev_p)
 		printUserMsg(priv, "RevPi has no firmware to update");
 		return -EOPNOTSUPP;
 	}
+
+	if (legacy_gateway_blocks(pDev_p->i8uAddress,
+				  pDev_p->sId.i16uModulType))
+		return -EBUSY;
 
 	filename = kmalloc(PATH_MAX, GFP_KERNEL);
 	if (!filename)
@@ -380,6 +429,9 @@ int upload_firmware(SDevice *sdev, const struct firmware *fw, u32 mask,
 	 * bootloader mode. They ignore their configured address.
 	 */
 	enter_addr = old_gateway ? 2 : sdev->i8uAddress;
+
+	if (legacy_gateway_blocks(sdev->i8uAddress, module_type))
+		return -EBUSY;
 
 	if (!(mask & PICONTROL_FIRMWARE_RESCUE_MODE)) {
 		if (fwuEnterFwuMode(enter_addr) < 0) {

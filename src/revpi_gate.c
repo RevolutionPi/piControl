@@ -359,6 +359,11 @@ static int revpi_gate_process_id_resp(struct sk_buff *rcv,
 		rcv_al->i16uSW_Major, rcv_al->i16uSW_Minor,
 		rcv_al->i32uSVN_Revision, rcv_al->i32uSerialnumber,
 		eth_hdr(rcv)->h_source);
+	if (!strcmp(dev->name, "pileft"))
+		set_bit(PICONTROL_DEV_FLAG_GATE_LEFT, &piDev_g.flags);
+	else if (!strcmp(dev->name, "piright"))
+		set_bit(PICONTROL_DEV_FLAG_GATE_RIGHT, &piDev_g.flags);
+
 	conn->in_len = min(KB_PD_LEN, rcv_al->i16uFBS_OutputLength);
 	conn->out_len = min(KB_PD_LEN, rcv_al->i16uFBS_InputLength);
 
