@@ -6,6 +6,9 @@
 
 #pragma once
 
+/* worst case for erasing the application area */
+#define FWU_ERASE_TIMEOUT	6000	/* msec */
+
 /*
  * Leading fields of the GetFwInfo response. The full response varies
  * between firmware generations, these fields are present in all.

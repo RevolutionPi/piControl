@@ -234,6 +234,18 @@ int flash_firmware(unsigned int dev_addr, unsigned int flash_addr,
 	return ret;
 }
 
+/* the bootloader does not listen while it erases */
+static void wait_for_bootloader(unsigned int dev_addr)
+{
+	unsigned long timeout = jiffies + msecs_to_jiffies(FWU_ERASE_TIMEOUT);
+
+	while (time_before(jiffies, timeout)) {
+		if (fwuDetectUpdateModeDevice(dev_addr) >= 0)
+			return;
+		msleep(100);
+	}
+}
+
 int erase_flash(unsigned int dev_addr)
 {
 	unsigned int attempts = FLASH_ERASE_ATTEMPTS;
@@ -248,11 +260,8 @@ int erase_flash(unsigned int dev_addr)
 			pr_warn("flash erase failed after %u ms: %d (attempts left: %u)\n",
 				jiffies_to_msecs(jiffies - start), ret,
 				attempts);
-			/*
-			 * A failure may result from a protocol communication
-			 * error. Retry to erase flash if attempts are left.
-			 */
-			usleep_range(1000, 2000);
+			if (attempts)
+				wait_for_bootloader(dev_addr);
 		}
 	} while (ret && attempts);
 
