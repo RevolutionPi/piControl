@@ -72,7 +72,7 @@ int fwuEraseFlash (u8 address)
 	 */
 	ret = pibridge_req_gate_tmt(piCore_g.pibridge, address,
 				    eCmdEraseFwFlash, NULL, 0, &err,
-				    sizeof(err), 6000);
+				    sizeof(err), FWU_ERASE_TIMEOUT);
 	if (ret < 0)
 		return ret;
 

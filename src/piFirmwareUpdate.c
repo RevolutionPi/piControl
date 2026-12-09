@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2026 KUNBUS GmbH
 
 #include <linux/firmware.h>
+#include <linux/math.h>
 #include "fwuFlashFileMain.h"
 #include "piFirmwareUpdate.h"
 #include "piIOComm.h"
@@ -16,6 +17,51 @@
 // ret < 0: error
 // ret == 0: no update needed
 // ret > 0: updated
+/*
+ * Legacy gateways answer on their side address (left 1, right 2), which is
+ * also the bootloader address of IO modules. Only trust gateways found in
+ * the RS485 scan.
+ */
+static bool gateway_blocks_fwu_addr(unsigned int dev_addr)
+{
+	bool left = (dev_addr == 1);
+	bool scanned = false;
+	SDevice *dev;
+	u16 type;
+	int i;
+
+	for (i = 0; i < RevPiDevice_getDevCnt(); i++) {
+		dev = RevPiDevice_getDev(i);
+		type = dev->sId.i16uModulType & PICONTROL_NOT_CONNECTED_MASK;
+		if (!module_is_gateway(type))
+			continue;
+		if ((dev->i8uAddress < PICONTROL_DEV_FIRST_RIGHT) != left)
+			continue;
+		if (!dev->i8uScan)
+			return true;
+		scanned = true;
+	}
+
+	/* gateway not in the configuration */
+	if (test_bit(left ? PICONTROL_DEV_FLAG_GATE_LEFT :
+		     PICONTROL_DEV_FLAG_GATE_RIGHT, &piDev_g.flags))
+		return !scanned;
+
+	return false;
+}
+
+static bool legacy_gateway_blocks(u8 addr, u16 module_type)
+{
+	unsigned int dev_addr = RevPiDevice_getFwuAddress(addr);
+
+	if (module_is_gateway(module_type) || !gateway_blocks_fwu_addr(dev_addr))
+		return false;
+
+	pr_err("firmware update of module %u not possible while the %s gateway runs legacy firmware, update or remove the gateway first\n",
+	       addr, dev_addr == 1 ? "left" : "right");
+	return true;
+}
+
 int FWU_update(tpiControlInst *priv, SDevice *pDev_p)
 {
 	struct file *input;
@@ -41,6 +87,10 @@ int FWU_update(tpiControlInst *priv, SDevice *pDev_p)
 		printUserMsg(priv, "RevPi has no firmware to update");
 		return -EOPNOTSUPP;
 	}
+
+	if (legacy_gateway_blocks(pDev_p->i8uAddress,
+				  pDev_p->sId.i16uModulType))
+		return -EBUSY;
 
 	filename = kmalloc(PATH_MAX, GFP_KERNEL);
 	if (!filename)
@@ -201,10 +251,19 @@ int flash_firmware(unsigned int dev_addr, unsigned int flash_addr,
 	int ret = 0;
 
 	while (upload_len) {
-		if (upload_len > MAX_FWU_DATA_SIZE)
-			chunk_len = MAX_FWU_DATA_SIZE;
-		else
+		/*
+		 * The bootloader answers right after programming, so a
+		 * chunk of a few bytes is answered before a slow master
+		 * has released the bus. Split the last two chunks evenly.
+		 * Even length only, the bootloader needs half word aligned
+		 * flash addresses.
+		 */
+		if (upload_len <= MAX_FWU_DATA_SIZE)
 			chunk_len = upload_len;
+		else if (upload_len < 2 * MAX_FWU_DATA_SIZE)
+			chunk_len = round_up(upload_len / 2, 2);
+		else
+			chunk_len = MAX_FWU_DATA_SIZE;
 
 		ret = flash_chunk(dev_addr, flash_addr + upload_offset,
 				  upload_data + upload_offset, chunk_len,
@@ -224,22 +283,34 @@ int flash_firmware(unsigned int dev_addr, unsigned int flash_addr,
 	return ret;
 }
 
+/* the bootloader does not listen while it erases */
+static void wait_for_bootloader(unsigned int dev_addr)
+{
+	unsigned long timeout = jiffies + msecs_to_jiffies(FWU_ERASE_TIMEOUT);
+
+	while (time_before(jiffies, timeout)) {
+		if (fwuDetectUpdateModeDevice(dev_addr) >= 0)
+			return;
+		msleep(100);
+	}
+}
+
 int erase_flash(unsigned int dev_addr)
 {
 	unsigned int attempts = FLASH_ERASE_ATTEMPTS;
 	int ret;
 
 	do {
+		unsigned long start = jiffies;
+
 		ret = fwuEraseFlash(dev_addr);
 		if (ret) {
-			/*
-			 * A failure may result from a protocol communication
-			 * error. Retry to erase flash if attempts are left.
-			 */
-			usleep_range(1000, 2000);
 			attempts--;
-			pr_debug("Error erasing flash: %i (left attempts: %u)\n",
-				ret, attempts);
+			pr_warn("flash erase failed after %u ms: %d (attempts left: %u)\n",
+				jiffies_to_msecs(jiffies - start), ret,
+				attempts);
+			if (attempts)
+				wait_for_bootloader(dev_addr);
 		}
 	} while (ret && attempts);
 
@@ -358,6 +429,9 @@ int upload_firmware(SDevice *sdev, const struct firmware *fw, u32 mask,
 	 * bootloader mode. They ignore their configured address.
 	 */
 	enter_addr = old_gateway ? 2 : sdev->i8uAddress;
+
+	if (legacy_gateway_blocks(sdev->i8uAddress, module_type))
+		return -EBUSY;
 
 	if (!(mask & PICONTROL_FIRMWARE_RESCUE_MODE)) {
 		if (fwuEnterFwuMode(enter_addr) < 0) {

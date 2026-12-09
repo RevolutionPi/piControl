@@ -71,6 +71,9 @@ typedef struct spiControlDev {
 	struct rt_mutex lockPI;
 #define PICONTROL_DEV_FLAG_STOP_IO		0
 #define PICONTROL_DEV_FLAG_RUNNING		1
+/* gateway seen over Ethernet since driver load */
+#define PICONTROL_DEV_FLAG_GATE_LEFT		2
+#define PICONTROL_DEV_FLAG_GATE_RIGHT		3
 	unsigned long flags;
 	piDevices *devs;
 	piEntries *ent;

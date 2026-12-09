@@ -72,6 +72,7 @@ struct revpi_gate_connection {
 	unsigned int out_len;
 	u8 in_ctr;
 	u8 out_ctr;
+	bool stopping;
 };
 
 static const char *revpi_gate_state(MODGATE_AL_Status state)
@@ -104,7 +105,10 @@ static void revpi_gate_destroy_work(struct work_struct *work)
 	struct revpi_gate_connection *conn = container_of(dwork,
 		    struct revpi_gate_connection, destroy_work);
 
-	pr_err("%s: timeout\n", conn->dev->name);
+	if (READ_ONCE(conn->stopping))
+		pr_info("%s: disconnected\n", conn->dev->name);
+	else
+		pr_err("%s: timeout\n", conn->dev->name);
 	revpi_core_gate_connected(conn->revpi_dev, false);
 
 	mutex_lock(&revpi_gate_lock);
@@ -355,6 +359,11 @@ static int revpi_gate_process_id_resp(struct sk_buff *rcv,
 		rcv_al->i16uSW_Major, rcv_al->i16uSW_Minor,
 		rcv_al->i32uSVN_Revision, rcv_al->i32uSerialnumber,
 		eth_hdr(rcv)->h_source);
+	if (!strcmp(dev->name, "pileft"))
+		set_bit(PICONTROL_DEV_FLAG_GATE_LEFT, &piDev_g.flags);
+	else if (!strcmp(dev->name, "piright"))
+		set_bit(PICONTROL_DEV_FLAG_GATE_RIGHT, &piDev_g.flags);
+
 	conn->in_len = min(KB_PD_LEN, rcv_al->i16uFBS_OutputLength);
 	conn->out_len = min(KB_PD_LEN, rcv_al->i16uFBS_InputLength);
 
@@ -660,8 +669,10 @@ void revpi_gate_stop(void)
 		 * items and wait for their completion.
 		 */
 		idx = srcu_read_lock(&revpi_gate_srcu);
-		list_for_each_entry_rcu(conn, &revpi_gate_connections, list_node)
+		list_for_each_entry_rcu(conn, &revpi_gate_connections, list_node) {
+			WRITE_ONCE(conn->stopping, true);
 			mod_delayed_work(revpi_gate_wq, &conn->destroy_work, 0);
+		}
 		srcu_read_unlock(&revpi_gate_srcu, idx);
 
 		/* the work unlinks a connection long before it frees it */
