@@ -1,3 +1,26 @@
+picontrol (2.8.3-1+deb13+1) trixie; urgency=medium
+
+  [ Lino Sanfilippo ]
+  * Build for linux-image-6.18.67-revpi0-rpi-v8 (= 6.18.67-revpi0-
+    1+deb13+1)
+
+  [ Nicolai Buchwitz ]
+  * piFirmwareUpdate: avoid a short last upload chunk
+
+  [ Thomas Böhler ]
+  * ci: switch to coverity-submit template
+
+  [ Nicolai Buchwitz ]
+  * revpi_gate: don't log a timeout on driver reset
+  * piFirmwareUpdate: log failed flash erase attempts
+  * piFirmwareUpdate: wait for the bootloader before repeating an erase
+  * piFirmwareUpdate: refuse IO module updates next to a legacy gateway
+
+  [ Lino Sanfilippo ]
+  * Release v2.8.3
+
+ -- Lino Sanfilippo <l.sanfilippo@kunbus.com>  Thu, 10 Dec 2026 17:05:12 +0100
+
 picontrol (2.8.2-1+deb13+2) trixie; urgency=medium
 
   * Build for linux-image-6.18.57-revpi0-rpi-v8 (= 6.18.57-revpi0-
